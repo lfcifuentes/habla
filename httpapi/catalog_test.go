@@ -117,6 +117,53 @@ func TestCatalogOverlayAndETag(t *testing.T) {
 	}
 }
 
+func TestCatalogExclude(t *testing.T) {
+	ctx := context.Background()
+	st := memstore.New()
+	_ = st.Upsert(ctx,
+		habla.Message{Locale: "es", Key: "login.title", Other: "Entrar"},
+		habla.Message{Locale: "es", Key: "api.not_found", Other: "No encontrado"},
+		habla.Message{Locale: "es", Key: "apiculture.bees", Other: "Abejas"},
+	)
+	svc := httpapi.NewService(httpapi.Config{Store: st})
+	h := httpapi.NewCatalogHandler(svc, httpapi.NoTenant, httpapi.CatalogExclude("api."))
+	mux := http.NewServeMux()
+	mux.Handle("/i18n/", http.StripPrefix("/i18n", h))
+
+	req := httptest.NewRequest(http.MethodGet, "/i18n/es", nil)
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+	if rec.Code != 200 {
+		t.Fatal(rec.Body.String())
+	}
+	var body struct {
+		Messages map[string]any `json:"messages"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if body.Messages["login.title"] != "Entrar" || body.Messages["apiculture.bees"] != "Abejas" {
+		t.Fatalf("%s", rec.Body.String())
+	}
+	if _, ok := body.Messages["api.not_found"]; ok {
+		t.Fatalf("excluded key leaked: %s", rec.Body.String())
+	}
+
+	req = httptest.NewRequest(http.MethodGet, "/i18n/es?prefix=api.", nil)
+	rec = httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+	if rec.Code != 200 {
+		t.Fatal(rec.Body.String())
+	}
+	body.Messages = nil
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if len(body.Messages) != 0 {
+		t.Fatalf("prefix cannot bring excluded keys back: %s", rec.Body.String())
+	}
+}
+
 func TestCatalogNested(t *testing.T) {
 	ctx := context.Background()
 	st := memstore.New()

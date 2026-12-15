@@ -58,6 +58,7 @@ type CatalogOption func(*catalogOpts)
 type catalogOpts struct {
 	prefix     string
 	lockPrefix bool
+	exclude    []string
 	max        int
 	nested     bool
 }
@@ -68,6 +69,19 @@ func CatalogPrefix(prefix string) CatalogOption {
 	return func(o *catalogOpts) {
 		o.prefix = prefix
 		o.lockPrefix = true
+	}
+}
+
+// CatalogExclude drops keys that start with any of these prefixes. The
+// client's query cannot turn the exclusion off. "api." matches api.not_found
+// and not apiculture. The cap counts only the messages that remain.
+func CatalogExclude(prefixes ...string) CatalogOption {
+	return func(o *catalogOpts) {
+		for _, p := range prefixes {
+			if p != "" {
+				o.exclude = append(o.exclude, p)
+			}
+		}
 	}
 }
 
@@ -101,10 +115,10 @@ func (o catalogOpts) limit() int {
 // query string. An empty tenant returns only the global catalog.
 // max caps the merged result; 0 means no cap. The public handlers pass their own cap.
 func (s *Service) Catalog(ctx context.Context, tenant, locale, prefix string) (Catalog, error) {
-	return s.catalog(ctx, tenant, locale, prefix, 0)
+	return s.catalog(ctx, tenant, locale, prefix, nil, 0)
 }
 
-func (s *Service) catalog(ctx context.Context, tenant, locale, prefix string, max int) (Catalog, error) {
+func (s *Service) catalog(ctx context.Context, tenant, locale, prefix string, exclude []string, max int) (Catalog, error) {
 	if strings.TrimSpace(locale) == "" {
 		return Catalog{}, fmt.Errorf("%w: locale is required", habla.ErrInvalid)
 	}
@@ -120,7 +134,7 @@ func (s *Service) catalog(ctx context.Context, tenant, locale, prefix string, ma
 		scopes = append(scopes, tenant)
 	}
 	listLimit := 0
-	if max > 0 {
+	if max > 0 && len(exclude) == 0 {
 		listLimit = max + 1
 	}
 	merged := map[string]habla.Message{}
@@ -132,6 +146,9 @@ func (s *Service) catalog(ctx context.Context, tenant, locale, prefix string, ma
 			return Catalog{}, err
 		}
 		for _, m := range msgs {
+			if excludedKey(m.Key, exclude) {
+				continue
+			}
 			merged[m.Key] = m
 		}
 		if max > 0 && len(merged) > max {
@@ -164,7 +181,7 @@ func catalogFromRequest(svc *Service, r *http.Request, tenant, locale string, op
 	if len(prefix) > 255 {
 		return Catalog{}, fmt.Errorf("%w: prefix is too long", habla.ErrInvalid)
 	}
-	cat, err := svc.catalog(r.Context(), tenant, locale, prefix, opt.limit())
+	cat, err := svc.catalog(r.Context(), tenant, locale, prefix, opt.exclude, opt.limit())
 	if err != nil {
 		return cat, err
 	}
@@ -178,6 +195,15 @@ func catalogFromRequest(svc *Service, r *http.Request, tenant, locale string, op
 		}
 	}
 	return cat, nil
+}
+
+func excludedKey(key string, prefixes []string) bool {
+	for _, p := range prefixes {
+		if strings.HasPrefix(key, p) {
+			return true
+		}
+	}
+	return false
 }
 
 func nestedQuery(r *http.Request) bool {

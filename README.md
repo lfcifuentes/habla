@@ -132,6 +132,12 @@ The handler reads at most 2000 messages. Above that it returns 400; narrow the c
 httpapi.NewCatalogHandler(svc, tenantFromYourAuth, httpapi.CatalogPrefix("auth."))
 ```
 
+When the front file has many top-level keys and only the API copy should stay off this route, exclude that prefix. The client cannot ask for it back. The cap applies after the exclusion.
+
+```go
+httpapi.NewCatalogHandler(svc, tenantFromYourAuth, httpapi.CatalogExclude("api."))
+```
+
 ## Files and database
 
 Locale files and the database are the same catalog. Seed the database from files, and write the files back out after edits.
