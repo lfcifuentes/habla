@@ -116,3 +116,34 @@ func TestCatalogOverlayAndETag(t *testing.T) {
 		t.Fatalf("post %d", rec.Code)
 	}
 }
+
+func TestCatalogNested(t *testing.T) {
+	ctx := context.Background()
+	st := memstore.New()
+	_ = st.Upsert(ctx,
+		habla.Message{Locale: "es", Key: "products.widget.name", Other: "Widget"},
+		habla.Message{Locale: "es", Key: "products.widget.description", Other: "A small gadget"},
+	)
+	svc := httpapi.NewService(httpapi.Config{Store: st})
+	h := httpapi.NewCatalogHandler(svc, httpapi.NoTenant)
+	mux := http.NewServeMux()
+	mux.Handle("/i18n/", http.StripPrefix("/i18n", h))
+
+	req := httptest.NewRequest(http.MethodGet, "/i18n/es?nested=1", nil)
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+	if rec.Code != 200 {
+		t.Fatal(rec.Body.String())
+	}
+	var body struct {
+		Messages map[string]any `json:"messages"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	group, _ := body.Messages["products"].(map[string]any)
+	widget, _ := group["widget"].(map[string]any)
+	if widget["name"] != "Widget" || widget["description"] != "A small gadget" {
+		t.Fatalf("%s", rec.Body.String())
+	}
+}

@@ -115,7 +115,7 @@ func setup(ctx context.Context, db *gorm.DB, r *gin.Engine) {
 
 ## Public catalog
 
-A separate read-only handler for the page or the client. It does not register the admin routes. The locale is read from the first source that has one: the path (`/es`), the query (`locale` or `lang`), the `X-Locale` header, then the first tag of `Accept-Language`. The path wins when several are present. `prefix=auth.` keeps keys that start with `auth.` A message that is only `other` is a string; one with plurals is an object of the forms that exist. Description and hash are left out.
+A separate read-only handler for the page or the client. It does not register the admin routes. The locale is read from the first source that has one: the path (`/es`), the query (`locale` or `lang`), the `X-Locale` header, then the first tag of `Accept-Language`. The path wins when several are present. `prefix=auth.` keeps keys that start with `auth.` `?nested=1` rebuilds dotted keys into the nested object a locale file uses, so `products.widget.description` is again `products` → `widget` → `description`. Pass `httpapi.CatalogNested()` to do that for every request. A message that is only `other` is a string; one with plurals is an object of the forms that exist. The description and hash columns are left out. A key whose last segment is `description` is an ordinary message and comes back as text.
 
 ```go
 h := httpapi.NewCatalogHandler(svc, tenantFromYourAuth)

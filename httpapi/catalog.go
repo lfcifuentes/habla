@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -58,6 +59,7 @@ type catalogOpts struct {
 	prefix     string
 	lockPrefix bool
 	max        int
+	nested     bool
 }
 
 // CatalogPrefix fixes the key prefix on the server. The client's ?prefix=
@@ -73,6 +75,14 @@ func CatalogPrefix(prefix string) CatalogOption {
 // The handler default is 2000. A negative value removes the cap.
 func CatalogMaxMessages(n int) CatalogOption {
 	return func(o *catalogOpts) { o.max = n }
+}
+
+// CatalogNested makes the public catalog rebuild dotted keys into nested objects
+// (products.widget.name becomes products → widget → name).
+// The client's ?nested=1 does the same for one request. ?nested= does not
+// override this option back to a flat map.
+func CatalogNested() CatalogOption {
+	return func(o *catalogOpts) { o.nested = true }
 }
 
 func (o catalogOpts) limit() int {
@@ -154,7 +164,74 @@ func catalogFromRequest(svc *Service, r *http.Request, tenant, locale string, op
 	if len(prefix) > 255 {
 		return Catalog{}, fmt.Errorf("%w: prefix is too long", habla.ErrInvalid)
 	}
-	return svc.catalog(r.Context(), tenant, locale, prefix, opt.limit())
+	cat, err := svc.catalog(r.Context(), tenant, locale, prefix, opt.limit())
+	if err != nil {
+		return cat, err
+	}
+	if opt.nested || nestedQuery(r) {
+		cat.Messages, err = nestMessages(cat.Messages)
+		if err != nil {
+			return Catalog{}, err
+		}
+		if cat.Version != "" {
+			cat.Version += "|nested"
+		}
+	}
+	return cat, nil
+}
+
+func nestedQuery(r *http.Request) bool {
+	switch r.URL.Query().Get("nested") {
+	case "1", "true":
+		return true
+	default:
+		return false
+	}
+}
+
+// nestMessages rebuilds a flat dotted catalog into the tree the locale file had.
+// A key that is both a message and a parent of another key is rejected.
+func nestMessages(flat map[string]any) (map[string]any, error) {
+	root := map[string]any{}
+	keys := make([]string, 0, len(flat))
+	for k := range flat {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		parts := strings.Split(key, ".")
+		for _, p := range parts {
+			if p == "" {
+				return nil, fmt.Errorf("%w: empty path segment in %q", habla.ErrInvalid, key)
+			}
+		}
+		if err := nestInsert(root, parts, flat[key], key); err != nil {
+			return nil, err
+		}
+	}
+	return root, nil
+}
+
+func nestInsert(node map[string]any, parts []string, val any, full string) error {
+	head := parts[0]
+	if len(parts) == 1 {
+		if _, exists := node[head]; exists {
+			return fmt.Errorf("%w: %q is both a message and a group", habla.ErrInvalid, full)
+		}
+		node[head] = val
+		return nil
+	}
+	next, exists := node[head]
+	if !exists {
+		child := map[string]any{}
+		node[head] = child
+		return nestInsert(child, parts[1:], val, full)
+	}
+	child, ok := next.(map[string]any)
+	if !ok {
+		return fmt.Errorf("%w: %q is both a message and a group", habla.ErrInvalid, full)
+	}
+	return nestInsert(child, parts[1:], val, full)
 }
 
 func setCatalogCache(h http.Header) {
