@@ -3217,7 +3217,7 @@ func NewRouter(welcome *app.Welcome, i18nSvc *httpapi.Service) *gin.Engine {
 ```go
 // Ejemplo ejecutable: Gin + GORM + habla con arquitectura hexagonal.
 //
-//	DATABASE_URL=postgres://user:pass@localhost:5432/app?sslmode=disable go run ./examples/hexagonal/cmd/api
+//	DATABASE_URL=postgres://localhost:5432/app?sslmode=disable go run ./examples/hexagonal/cmd/api
 //
 // Sin DATABASE_URL usa un SQLite local (./example.db).
 package main
@@ -3301,7 +3301,7 @@ Para correrlo (desde la carpeta `examples/hexagonal`, para que encuentre `./loca
 ```bash
 cd examples/hexagonal
 # con Postgres
-DATABASE_URL='postgres://user:pass@localhost:5432/app?sslmode=disable' go run ./cmd/api
+DATABASE_URL='postgres://localhost:5432/app?sslmode=disable' go run ./cmd/api
 # sin DATABASE_URL usa SQLite (./example.db)
 ```
 
@@ -3444,7 +3444,7 @@ Opcional: si no lo usas, deja el tenant en `""` y olvida este capítulo.
 ```bash
 go build ./... && go vet ./... && go test -race -count=1 ./...
 # contra un PostgreSQL real:
-HABLA_PG_DSN='postgres://postgres:postgres@localhost:5432/postgres?sslmode=disable' \
+HABLA_PG_DSN='postgres://postgres@localhost:5432/postgres?sslmode=disable' \
   go test -tags integration -count=1 ./store/...
 ```
 
@@ -3544,13 +3544,13 @@ jobs:
       postgres:
         image: postgres:17
         env:
-          POSTGRES_PASSWORD: postgres
+          POSTGRES_HOST_AUTH_METHOD: trust
         ports: ["5432:5432"]
         options: >-
           --health-cmd "pg_isready -U postgres"
           --health-interval 5s --health-timeout 5s --health-retries 10
     env:
-      HABLA_PG_DSN: postgres://postgres:postgres@localhost:5432/postgres?sslmode=disable
+      HABLA_PG_DSN: postgres://postgres@localhost:5432/postgres?sslmode=disable
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5

@@ -1,6 +1,6 @@
 // Runnable example: Gin + GORM + habla with a hexagonal layout.
 //
-//	DATABASE_URL=postgres://user:pass@localhost:5432/app?sslmode=disable go run ./examples/hexagonal/cmd/api
+//	DATABASE_URL=postgres://localhost:5432/app?sslmode=disable go run ./examples/hexagonal/cmd/api
 //
 // Without DATABASE_URL it uses a local SQLite file (./example.db).
 package main
