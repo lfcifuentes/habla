@@ -2,6 +2,7 @@ package habla
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -54,7 +55,11 @@ func ImportBytes(ctx context.Context, st Store, tenant, name string, data []byte
 	if err := ValidateTenant(tenant); err != nil {
 		return res, err
 	}
-	mf, err := i18n.ParseMessageFileBytes(data, name, unmarshalFuncs(opt.Codecs))
+	prepared, err := prepareImport(name, data)
+	if err != nil {
+		return res, err
+	}
+	mf, err := i18n.ParseMessageFileBytes(prepared, name, unmarshalFuncs(opt.Codecs))
 	if err != nil {
 		return res, invalidf("%s: %v", name, err)
 	}
@@ -125,4 +130,67 @@ func ImportDir(ctx context.Context, st Store, dir, tenant string, opt ImportOpti
 		}
 	}
 	return total, nil
+}
+
+// prepareImport flattens JSON groups that mix a reserved field such as
+// "description" with ordinary keys. go-i18n would treat that object as a
+// message and reject the other keys. A real message (only reserved fields,
+// all strings, such as one/other/description) is left alone. Other formats
+// are passed through.
+func prepareImport(name string, data []byte) ([]byte, error) {
+	if !strings.EqualFold(filepath.Ext(name), ".json") {
+		return data, nil
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(data, &doc); err != nil {
+		return data, nil
+	}
+	flat := map[string]any{}
+	if err := placeImport("", doc, flat); err != nil {
+		return nil, err
+	}
+	out, err := json.Marshal(flat)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func placeImport(prefix string, doc map[string]any, out map[string]any) error {
+	for k, v := range doc {
+		key := k
+		if prefix != "" {
+			key = prefix + "." + k
+		}
+		switch n := v.(type) {
+		case string:
+			out[key] = n
+		case map[string]any:
+			if isMessageObject(n) {
+				out[key] = n
+				continue
+			}
+			if err := placeImport(key, n, out); err != nil {
+				return err
+			}
+		default:
+			return invalidf("message %q: value must be a string or object", key)
+		}
+	}
+	return nil
+}
+
+func isMessageObject(m map[string]any) bool {
+	if len(m) == 0 {
+		return false
+	}
+	for k, v := range m {
+		if !reservedFileKeys[strings.ToLower(k)] {
+			return false
+		}
+		if _, ok := v.(string); !ok {
+			return false
+		}
+	}
+	return true
 }

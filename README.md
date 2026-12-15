@@ -136,7 +136,7 @@ httpapi.NewCatalogHandler(svc, tenantFromYourAuth, httpapi.CatalogPrefix("auth."
 
 Locale files and the database are the same catalog. Seed the database from files, and write the files back out after edits.
 
-Files to database. `Overwrite: false` keeps keys you already changed in the database:
+Files to database. `Overwrite: false` keeps keys you already changed in the database. A JSON group that mixes `description` with ordinary keys (`name`, `title`, …) is flattened first, so `description` becomes part of the key. An object that only has message fields (`other`, `one`, `description`, …) stays a single message.
 
 ```go
 res, err := habla.ImportDir(ctx, store, "locales", "", habla.ImportOptions{Overwrite: false})

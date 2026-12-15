@@ -162,6 +162,38 @@ func TestImportFlattensNestedKeysAndHonorsOverwrite(t *testing.T) {
 	}
 }
 
+func TestImportGroupWithDescriptionKey(t *testing.T) {
+	st := memstore.New()
+	raw := []byte(`{
+	  "products": {
+	    "widget": {
+	      "name": "Widget",
+	      "description": "A small gadget"
+	    }
+	  },
+	  "cart.items": {
+	    "description": "Items in the cart",
+	    "one": "{{.Count}} item",
+	    "other": "{{.Count}} items"
+	  }
+	}`)
+	if _, err := habla.ImportBytes(ctx, st, "", "es.json", raw, habla.ImportOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	name, err := st.Get(ctx, habla.Ref{Locale: "es", Key: "products.widget.name"})
+	if err != nil || name.Other != "Widget" {
+		t.Fatalf("name: %+v %v", name, err)
+	}
+	desc, err := st.Get(ctx, habla.Ref{Locale: "es", Key: "products.widget.description"})
+	if err != nil || desc.Other != "A small gadget" {
+		t.Fatalf("description key: %+v %v", desc, err)
+	}
+	items, err := st.Get(ctx, habla.Ref{Locale: "es", Key: "cart.items"})
+	if err != nil || items.Other != "{{.Count}} items" || items.One != "{{.Count}} item" || items.Description != "Items in the cart" {
+		t.Fatalf("message object was flattened: %+v %v", items, err)
+	}
+}
+
 func TestImportRejectsBadInput(t *testing.T) {
 	st := memstore.New()
 	if _, err := habla.ImportBytes(ctx, st, "../x", "es.json", []byte("{}"), habla.ImportOptions{}); err == nil {
