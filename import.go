@@ -19,6 +19,12 @@ type ImportOptions struct {
 	Overwrite bool
 	// Codecs are the accepted formats; JSON only by default.
 	Codecs []Codec
+	// Locale forces the language. The file name is then only the format.
+	// ImportDir sets it when the file lives in a directory named by the locale.
+	Locale string
+	// Prefix is prepended to every key ("api" turns not_found into api.not_found).
+	// The file stem is the prefix for files inside a locale directory.
+	Prefix string
 }
 
 // ImportResult summarizes what happened.
@@ -60,13 +66,30 @@ func ImportBytes(ctx context.Context, st Store, tenant, name string, data []byte
 	if err != nil {
 		return res, err
 	}
-	mf, err := i18n.ParseMessageFileBytes(prepared, name, unmarshalFuncs(opt.Codecs))
+	parseName := name
+	if opt.Locale != "" {
+		loc, err := CanonicalLocale(opt.Locale)
+		if err != nil {
+			return res, err
+		}
+		opt.Locale = loc
+		parseName = loc + filepath.Ext(name)
+	}
+	if opt.Prefix != "" {
+		if err := validGroup(opt.Prefix); err != nil {
+			return res, err
+		}
+	}
+	mf, err := i18n.ParseMessageFileBytes(prepared, parseName, unmarshalFuncs(opt.Codecs))
 	if err != nil {
 		return res, invalidf("%s: %v", name, err)
 	}
-	locale, err := CanonicalLocale(mf.Tag.String())
-	if err != nil {
-		return res, invalidf("%s: cannot infer locale from file name", name)
+	locale := opt.Locale
+	if locale == "" {
+		locale, err = CanonicalLocale(mf.Tag.String())
+		if err != nil {
+			return res, invalidf("%s: cannot infer locale from file name", name)
+		}
 	}
 	existing, err := st.List(ctx, Filter{Tenant: tenant, Locale: locale})
 	if err != nil {
@@ -79,6 +102,9 @@ func ImportBytes(ctx context.Context, st Store, tenant, name string, data []byte
 	var batch []Message
 	for _, im := range mf.Messages {
 		m := FromI18n(tenant, locale, im)
+		if opt.Prefix != "" {
+			m.Key = opt.Prefix + "." + m.Key
+		}
 		switch {
 		case have[m.Key] && !opt.Overwrite:
 			res.Skipped++
@@ -96,8 +122,13 @@ func ImportBytes(ctx context.Context, st Store, tenant, name string, data []byte
 	return res, st.Upsert(ctx, batch...)
 }
 
-// ImportDir imports every file in the directory (no recursion) whose
-// extension matches a codec.
+// ImportDir imports locale files in dir.
+//
+// A file en.json is the whole locale. A directory whose name is a locale
+// (en/api.json, en/validations.json) is one group per file: the file stem
+// is prepended to every key, so api.json's not_found is stored as
+// api.not_found. Directories that are not locales are left alone (a tenant
+// folder is loaded by the caller, with that tenant).
 func ImportDir(ctx context.Context, st Store, dir, tenant string, opt ImportOptions) (ImportResult, error) {
 	var total ImportResult
 	entries, err := os.ReadDir(dir)
@@ -109,7 +140,19 @@ func ImportDir(ctx context.Context, st Store, dir, tenant string, opt ImportOpti
 		codecs = []Codec{JSON}
 	}
 	for _, en := range entries {
-		if en.IsDir() || strings.HasPrefix(en.Name(), ".") {
+		if strings.HasPrefix(en.Name(), ".") {
+			continue
+		}
+		if en.IsDir() {
+			loc, err := CanonicalLocale(en.Name())
+			if err != nil {
+				continue
+			}
+			r, err := importGroups(ctx, st, filepath.Join(dir, en.Name()), tenant, loc, opt)
+			total.add(r)
+			if err != nil {
+				return total, err
+			}
 			continue
 		}
 		ext := strings.TrimPrefix(filepath.Ext(en.Name()), ".")
@@ -131,6 +174,52 @@ func ImportDir(ctx context.Context, st Store, dir, tenant string, opt ImportOpti
 		}
 	}
 	return total, nil
+}
+
+func importGroups(ctx context.Context, st Store, dir, tenant, locale string, opt ImportOptions) (ImportResult, error) {
+	var total ImportResult
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return total, err
+	}
+	codecs := opt.Codecs
+	if len(codecs) == 0 {
+		codecs = []Codec{JSON}
+	}
+	for _, en := range entries {
+		if en.IsDir() || strings.HasPrefix(en.Name(), ".") {
+			continue
+		}
+		ext := strings.TrimPrefix(filepath.Ext(en.Name()), ".")
+		ok := false
+		for _, c := range codecs {
+			ok = ok || c.Extension() == ext
+		}
+		if !ok {
+			continue
+		}
+		stem := strings.TrimSuffix(en.Name(), filepath.Ext(en.Name()))
+		data, err := os.ReadFile(filepath.Join(dir, en.Name()))
+		if err != nil {
+			return total, err
+		}
+		groupOpt := opt
+		groupOpt.Locale = locale
+		groupOpt.Prefix = stem
+		r, err := ImportBytes(ctx, st, tenant, en.Name(), data, groupOpt)
+		total.add(r)
+		if err != nil {
+			return total, fmt.Errorf("import %s: %w", filepath.Join(filepath.Base(dir), en.Name()), err)
+		}
+	}
+	return total, nil
+}
+
+func validGroup(s string) error {
+	if s == "" || strings.ContainsAny(s, `/\`) || s == "." || s == ".." {
+		return invalidf("invalid group %q", s)
+	}
+	return nil
 }
 
 // prepareImport flattens a JSON object only when a reserved message field

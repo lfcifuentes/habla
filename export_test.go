@@ -106,6 +106,76 @@ func TestExportDoesNotRewriteUnchangedFiles(t *testing.T) {
 	}
 }
 
+func TestImportLocaleGroupFiles(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "en"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "acme"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	api := []byte(`{"not_found": "Missing", "features": ["Reports", "Exports"]}`)
+	val := []byte(`{"required": "Required"}`)
+	if err := os.WriteFile(filepath.Join(dir, "en", "api.json"), api, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "en", "validations.json"), val, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "es.json"), []byte(`{"hello": "Hola"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "acme", "es.json"), []byte(`{"hello": "Hola acme"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	st := memstore.New()
+	res, err := habla.ImportDir(ctx, st, dir, "", habla.ImportOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Files != 3 { // en/api, en/validations, es.json; acme is a tenant folder
+		t.Fatalf("files = %+v", res)
+	}
+	got, err := st.Get(ctx, habla.Ref{Locale: "en", Key: "api.not_found"})
+	if err != nil || got.Other != "Missing" {
+		t.Fatalf("api: %+v %v", got, err)
+	}
+	feat, err := st.Get(ctx, habla.Ref{Locale: "en", Key: "api.features.0"})
+	if err != nil || feat.Other != "Reports" {
+		t.Fatalf("list: %+v %v", feat, err)
+	}
+	req, err := st.Get(ctx, habla.Ref{Locale: "en", Key: "validations.required"})
+	if err != nil || req.Other != "Required" {
+		t.Fatalf("validations: %+v %v", req, err)
+	}
+	if _, err := st.Get(ctx, habla.Ref{Locale: "es", Key: "hello"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.Get(ctx, habla.Ref{Tenant: "acme", Locale: "es", Key: "hello"}); err == nil {
+		t.Fatal("tenant folder must not be imported as a locale group")
+	}
+
+	out := t.TempDir()
+	if _, err := (&habla.Exporter{Store: st, Dir: out, GroupFiles: true}).Export(ctx, ""); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(filepath.Join(out, "en", "api.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), `"not_found"`) || strings.Contains(string(raw), `"api.not_found"`) {
+		t.Fatalf("group file = %s", raw)
+	}
+	dst := memstore.New()
+	if _, err := habla.ImportDir(ctx, dst, out, "", habla.ImportOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	again, err := dst.Get(ctx, habla.Ref{Locale: "en", Key: "api.not_found"})
+	if err != nil || again.Other != "Missing" {
+		t.Fatalf("round trip: %+v %v", again, err)
+	}
+}
+
 func TestExportTenantDirAndPrune(t *testing.T) {
 	st := memstore.New()
 	seed(t, st,

@@ -105,6 +105,11 @@ type Exporter struct {
 	// Prune deletes files for locales that no longer exist in the Store
 	// (only files with the codec extension whose name is a locale).
 	Prune bool
+	// GroupFiles writes dir/<locale>/<group>.json. The first key segment is
+	// the file name and is not repeated inside the file, so api.not_found
+	// becomes api.json with the key not_found. A key with no dot stays in
+	// <locale>.json. Off by default: one file per locale.
+	GroupFiles bool
 }
 
 // ExportedFile describes a file that was written (or that was already up to date).
@@ -144,6 +149,9 @@ func (e *Exporter) Export(ctx context.Context, tenant string) ([]ExportedFile, e
 		perm = 0o644
 	}
 	c := e.codec()
+	if e.GroupFiles {
+		return e.exportGroups(tenant, byLocale, perm, c)
+	}
 	var out []ExportedFile
 	keep := map[string]bool{}
 	for loc, group := range byLocale {
@@ -192,6 +200,121 @@ func (e *Exporter) ExportAll(ctx context.Context) ([]ExportedFile, error) {
 		all = append(all, files...)
 	}
 	return all, nil
+}
+
+func (e *Exporter) exportGroups(tenant string, byLocale map[string][]Message, perm os.FileMode, c Codec) ([]ExportedFile, error) {
+	base := e.Dir
+	if tenant != "" {
+		base = filepath.Join(base, tenant)
+	}
+	type bucket struct {
+		locale, group string
+		msgs          []Message
+	}
+	var order []string
+	buckets := map[string]*bucket{}
+	for loc, group := range byLocale {
+		for _, m := range group {
+			name, rest, ok := strings.Cut(m.Key, ".")
+			if !ok || validGroup(name) != nil {
+				name, rest = "", m.Key
+			} else {
+				m.Key = rest
+			}
+			id := loc + "\x00" + name
+			b := buckets[id]
+			if b == nil {
+				b = &bucket{locale: loc, group: name}
+				buckets[id] = b
+				order = append(order, id)
+			}
+			b.msgs = append(b.msgs, m)
+		}
+	}
+	var out []ExportedFile
+	keep := map[string]bool{}
+	for _, id := range order {
+		b := buckets[id]
+		data, err := Render(b.msgs, c)
+		if err != nil {
+			return nil, fmt.Errorf("render %s: %w", b.locale, err)
+		}
+		path := FilePath(e.Dir, tenant, b.locale, c)
+		rel := filepath.Base(path)
+		if b.group != "" {
+			path = filepath.Join(base, b.locale, b.group+"."+c.Extension())
+			rel = filepath.Join(b.locale, b.group+"."+c.Extension())
+		}
+		keep[rel] = true
+		changed := true
+		if old, err := os.ReadFile(path); err == nil && string(old) == string(data) {
+			changed = false
+		}
+		if changed {
+			if err := AtomicWriteFile(path, data, perm); err != nil {
+				return nil, err
+			}
+		}
+		out = append(out, ExportedFile{Path: path, Tenant: tenant, Locale: b.locale, Messages: len(b.msgs), Changed: changed})
+	}
+	if e.Prune {
+		if err := pruneGroups(base, c, keep); err != nil {
+			return out, err
+		}
+	}
+	sortExported(out)
+	return out, nil
+}
+
+func pruneGroups(dir string, c Codec, keep map[string]bool) error {
+	if err := pruneDir(dir, c, keep); err != nil {
+		return err
+	}
+	entries, err := os.ReadDir(dir)
+	if os.IsNotExist(err) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	for _, en := range entries {
+		if !en.IsDir() {
+			continue
+		}
+		if _, err := CanonicalLocale(en.Name()); err != nil {
+			continue
+		}
+		sub := map[string]bool{}
+		prefix := en.Name() + string(filepath.Separator)
+		for rel := range keep {
+			if strings.HasPrefix(rel, prefix) {
+				sub[strings.TrimPrefix(rel, prefix)] = true
+			}
+		}
+		if err := pruneGroupFiles(filepath.Join(dir, en.Name()), c, sub); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func pruneGroupFiles(dir string, c Codec, keep map[string]bool) error {
+	entries, err := os.ReadDir(dir)
+	if os.IsNotExist(err) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	suffix := "." + c.Extension()
+	for _, en := range entries {
+		name := en.Name()
+		if en.IsDir() || !strings.HasSuffix(name, suffix) || keep[name] {
+			continue
+		}
+		if err := os.Remove(filepath.Join(dir, name)); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func pruneDir(dir string, c Codec, keep map[string]bool) error {

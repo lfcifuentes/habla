@@ -1,5 +1,7 @@
 // Package filestore is a Store backed by a folder of locale files
-// (dir/es.json, dir/<tenant>/es.json). It is for development, for small
+// (dir/es.json, dir/<tenant>/es.json, or dir/<locale>/<group>.json).
+// A directory named like a locale is a group folder, not a tenant.
+// It is for development, for small
 // projects without a database, and as a git-versioned seed.
 //
 // Limitations: a single process writes; hand edits on disk show up when
@@ -62,6 +64,9 @@ func (s *Store) Refresh(ctx context.Context) error {
 	for _, en := range entries {
 		if !en.IsDir() || habla.ValidateTenant(en.Name()) != nil || en.Name() == "" {
 			continue
+		}
+		if _, err := habla.CanonicalLocale(en.Name()); err == nil {
+			continue // locale group folder (en/api.json), not a tenant
 		}
 		if _, err := habla.ImportDir(ctx, tmp, filepath.Join(s.dir, en.Name()), en.Name(), opt); err != nil {
 			return err

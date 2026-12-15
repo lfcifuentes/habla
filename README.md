@@ -158,6 +158,16 @@ files, err := habla.ExportAll(ctx, &habla.Exporter{Store: store, Dir: "locales",
 
 Global messages go to `locales/es-CO.json`. A tenant goes to `locales/<tenant>/es-CO.json`. `POST /export` runs the same export. JSON is built in; pass `codec/yaml` or `codec/toml` in `ImportOptions.Codecs` and `Exporter.Codec` for the other formats.
 
+A directory whose name is a locale holds one file per group. The file name is the first part of the key:
+
+```
+locales/en/api.json            →  api.not_found
+locales/en/validations.json    →  validations.required
+locales/es/api.json
+```
+
+`ImportDir` reads that layout and the single `es.json` file. A folder that is not a locale (`acme/`) is still a tenant, not a group. Write the split files back with `Exporter.GroupFiles`. A directory named like a locale cannot also be a tenant.
+
 ## File format
 
 Exported files are plain go-i18n message files. A message with only `other` is written as a string; messages with plurals, a description or a hash are written as objects:
