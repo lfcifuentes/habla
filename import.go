@@ -132,11 +132,12 @@ func ImportDir(ctx context.Context, st Store, dir, tenant string, opt ImportOpti
 	return total, nil
 }
 
-// prepareImport flattens JSON groups that mix a reserved field such as
-// "description" with ordinary keys. go-i18n would treat that object as a
-// message and reject the other keys. A real message (only reserved fields,
-// all strings, such as one/other/description) is left alone. Other formats
-// are passed through.
+// prepareImport flattens a JSON object only when a reserved message field
+// (id, description, hash, leftdelim, rightdelim, zero, one, two, few, many,
+// other, translation) is a string sitting next to an ordinary key.
+// go-i18n would treat that object as a message and reject the other key.
+// A reserved key whose value is an object is an ordinary path. An object
+// made only of reserved string fields stays one message.
 func prepareImport(name string, data []byte) ([]byte, error) {
 	if !strings.EqualFold(filepath.Ext(name), ".json") {
 		return data, nil

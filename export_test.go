@@ -194,6 +194,37 @@ func TestImportGroupWithDescriptionKey(t *testing.T) {
 	}
 }
 
+func TestImportOrdinaryKeysAndNestedDescription(t *testing.T) {
+	st := memstore.New()
+	raw := []byte(`{
+	  "products": {
+	    "plain": { "name": "Widget", "title": "Gadget" },
+	    "noted": {
+	      "name": "Widget",
+	      "description": { "short": "A small gadget" }
+	    }
+	  }
+	}`)
+	if _, err := habla.ImportBytes(ctx, st, "", "es.json", raw, habla.ImportOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	name, err := st.Get(ctx, habla.Ref{Locale: "es", Key: "products.plain.name"})
+	if err != nil || name.Other != "Widget" || name.Description != "" {
+		t.Fatalf("plain name: %+v %v", name, err)
+	}
+	title, err := st.Get(ctx, habla.Ref{Locale: "es", Key: "products.plain.title"})
+	if err != nil || title.Other != "Gadget" {
+		t.Fatalf("plain title: %+v %v", title, err)
+	}
+	short, err := st.Get(ctx, habla.Ref{Locale: "es", Key: "products.noted.description.short"})
+	if err != nil || short.Other != "A small gadget" {
+		t.Fatalf("nested description: %+v %v", short, err)
+	}
+	if _, err := st.Get(ctx, habla.Ref{Locale: "es", Key: "products.noted.description"}); err == nil {
+		t.Fatal("description object must not become a message")
+	}
+}
+
 func TestImportRejectsBadInput(t *testing.T) {
 	st := memstore.New()
 	if _, err := habla.ImportBytes(ctx, st, "../x", "es.json", []byte("{}"), habla.ImportOptions{}); err == nil {
