@@ -30,6 +30,7 @@ func Register(rg gin.IRouter, svc *httpapi.Service, tenant TenantFunc) {
 	rg.GET("/files/:file", h.wrap(h.file))
 	rg.POST("/export", h.wrap(h.export))
 	rg.POST("/reload", h.wrap(h.reload))
+	rg.GET("/status", h.wrap(h.status))
 }
 
 type handler struct {
@@ -186,6 +187,15 @@ func RegisterCatalog(rg gin.IRouter, svc *httpapi.Service, tenant TenantFunc, op
 	}
 	rg.GET("/:locale", handle)
 	rg.GET("/", handle)
+}
+
+func (h *handler) status(c *gin.Context, tenant string) error {
+	report, err := h.svc.Status(c.Request.Context(), tenant, c.Query("base"))
+	if err != nil {
+		return err
+	}
+	c.JSON(http.StatusOK, report)
+	return nil
 }
 
 func (h *handler) reload(c *gin.Context, tenant string) error {

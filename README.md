@@ -107,8 +107,11 @@ func setup(ctx context.Context, db *gorm.DB, r *gin.Engine) {
 | GET | `/files/{locale}.{ext}` | Preview the file that would be exported |
 | POST | `/export` | Write the database to locale files |
 | POST | `/reload` | Rebuild the in-memory bundle |
+| GET | `/status?base=` | Keys missing from other locales, and template variables that differ |
 
 **Authentication is yours.** Mount the routes behind your middleware and derive the tenant from the authenticated identity. The tenant is *never* read from the request body or query string.
+
+`GET /status?base=es` compares that locale with the others of the same tenant. Global messages are included, and the tenant's rows override them. `missing` lists base keys absent from a locale. `variables` lists `{{.Name}}` names present in the base message and missing from the translation, plus names that appear only in the translation. Every plural form of a message counts.
 
 ## Public catalog
 

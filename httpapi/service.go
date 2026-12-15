@@ -182,6 +182,11 @@ func (s *Service) Locales(ctx context.Context, tenant string) ([]string, error) 
 	return s.cfg.Store.Locales(ctx, tenant)
 }
 
+// Status compares the tenant's locales with a base locale.
+func (s *Service) Status(ctx context.Context, tenant, base string) (habla.Report, error) {
+	return habla.Status(ctx, s.cfg.Store, tenant, base)
+}
+
 // Reload reloads the tenant's in-memory bundle.
 func (s *Service) Reload(ctx context.Context, tenant string) error {
 	if s.cfg.Reload == nil {

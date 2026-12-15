@@ -28,6 +28,7 @@ func NoTenant(*http.Request) (string, error) { return "", nil }
 //	GET    /files/{locale}.{ext}            (file contents, without writing)
 //	POST   /export                          (DB -> files)
 //	POST   /reload                          (reload the in-memory bundle)
+//	GET    /status?base=                    (missing keys and template variables)
 func NewHandler(svc *Service, tenant TenantFunc) http.Handler {
 	if tenant == nil {
 		tenant = NoTenant
@@ -43,6 +44,7 @@ func NewHandler(svc *Service, tenant TenantFunc) http.Handler {
 	mux.HandleFunc("GET /files/{file}", h.wrap(h.file))
 	mux.HandleFunc("POST /export", h.wrap(h.export))
 	mux.HandleFunc("POST /reload", h.wrap(h.reload))
+	mux.HandleFunc("GET /status", h.wrap(h.status))
 	return mux
 }
 
@@ -158,6 +160,11 @@ func (h *handler) file(_ http.ResponseWriter, r *http.Request, tenant string) (i
 func (h *handler) export(_ http.ResponseWriter, r *http.Request, tenant string) (int, any, error) {
 	files, err := h.svc.Export(r.Context(), tenant)
 	return http.StatusOK, map[string]any{"files": files}, err
+}
+
+func (h *handler) status(_ http.ResponseWriter, r *http.Request, tenant string) (int, any, error) {
+	report, err := h.svc.Status(r.Context(), tenant, r.URL.Query().Get("base"))
+	return http.StatusOK, report, err
 }
 
 func (h *handler) reload(_ http.ResponseWriter, r *http.Request, tenant string) (int, any, error) {
