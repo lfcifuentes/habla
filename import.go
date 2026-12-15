@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/nicksnyder/go-i18n/v2/i18n"
@@ -137,7 +138,8 @@ func ImportDir(ctx context.Context, st Store, dir, tenant string, opt ImportOpti
 // other, translation) is a string sitting next to an ordinary key.
 // go-i18n would treat that object as a message and reject the other key.
 // A reserved key whose value is an object is an ordinary path. An object
-// made only of reserved string fields stays one message.
+// made only of reserved string fields stays one message. A list of strings
+// becomes indexed keys (features.0, features.1): go-i18n has no array value.
 func prepareImport(name string, data []byte) ([]byte, error) {
 	if !strings.EqualFold(filepath.Ext(name), ".json") {
 		return data, nil
@@ -174,9 +176,25 @@ func placeImport(prefix string, doc map[string]any, out map[string]any) error {
 			if err := placeImport(key, n, out); err != nil {
 				return err
 			}
+		case []any:
+			if err := placeList(key, n, out); err != nil {
+				return err
+			}
 		default:
-			return invalidf("message %q: value must be a string or object", key)
+			return invalidf("message %q: value must be a string, object, or list of strings", key)
 		}
+	}
+	return nil
+}
+
+func placeList(prefix string, items []any, out map[string]any) error {
+	for i, item := range items {
+		key := prefix + "." + strconv.Itoa(i)
+		text, ok := item.(string)
+		if !ok {
+			return invalidf("message %q: list items must be strings", key)
+		}
+		out[key] = text
 	}
 	return nil
 }

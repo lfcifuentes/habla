@@ -225,6 +225,32 @@ func TestImportOrdinaryKeysAndNestedDescription(t *testing.T) {
 	}
 }
 
+func TestImportStringList(t *testing.T) {
+	st := memstore.New()
+	raw := []byte(`{
+	  "subscription": {
+	    "plan": {
+	      "name": "Grow",
+	      "features": ["Reports", "Exports"]
+	    }
+	  }
+	}`)
+	if _, err := habla.ImportBytes(ctx, st, "", "es.json", raw, habla.ImportOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	a, err := st.Get(ctx, habla.Ref{Locale: "es", Key: "subscription.plan.features.0"})
+	if err != nil || a.Other != "Reports" {
+		t.Fatalf("first: %+v %v", a, err)
+	}
+	b, err := st.Get(ctx, habla.Ref{Locale: "es", Key: "subscription.plan.features.1"})
+	if err != nil || b.Other != "Exports" {
+		t.Fatalf("second: %+v %v", b, err)
+	}
+	if _, err := habla.ImportBytes(ctx, st, "", "es.json", []byte(`{"features":[1]}`), habla.ImportOptions{}); err == nil {
+		t.Fatal("non-string list item must fail")
+	}
+}
+
 func TestImportRejectsBadInput(t *testing.T) {
 	st := memstore.New()
 	if _, err := habla.ImportBytes(ctx, st, "../x", "es.json", []byte("{}"), habla.ImportOptions{}); err == nil {

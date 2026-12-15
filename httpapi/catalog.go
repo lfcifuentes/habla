@@ -209,7 +209,38 @@ func nestMessages(flat map[string]any) (map[string]any, error) {
 			return nil, err
 		}
 	}
+	collapseLists(root)
 	return root, nil
+}
+
+// collapseLists turns a group whose keys are exactly 0..n-1 back into a JSON
+// array. Import stores a list of strings as those indexed keys.
+func collapseLists(node map[string]any) {
+	for k, v := range node {
+		child, ok := v.(map[string]any)
+		if !ok {
+			continue
+		}
+		collapseLists(child)
+		if list, ok := asList(child); ok {
+			node[k] = list
+		}
+	}
+}
+
+func asList(m map[string]any) ([]any, bool) {
+	if len(m) == 0 {
+		return nil, false
+	}
+	out := make([]any, len(m))
+	for k, v := range m {
+		n, err := strconv.Atoi(k)
+		if err != nil || n < 0 || strconv.Itoa(n) != k || n >= len(m) {
+			return nil, false
+		}
+		out[n] = v
+	}
+	return out, true
 }
 
 func nestInsert(node map[string]any, parts []string, val any, full string) error {

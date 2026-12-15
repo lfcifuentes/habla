@@ -123,6 +123,8 @@ func TestCatalogNested(t *testing.T) {
 	_ = st.Upsert(ctx,
 		habla.Message{Locale: "es", Key: "products.widget.name", Other: "Widget"},
 		habla.Message{Locale: "es", Key: "products.widget.description", Other: "A small gadget"},
+		habla.Message{Locale: "es", Key: "products.widget.features.0", Other: "Reports"},
+		habla.Message{Locale: "es", Key: "products.widget.features.1", Other: "Exports"},
 	)
 	svc := httpapi.NewService(httpapi.Config{Store: st})
 	h := httpapi.NewCatalogHandler(svc, httpapi.NoTenant)
@@ -143,7 +145,8 @@ func TestCatalogNested(t *testing.T) {
 	}
 	group, _ := body.Messages["products"].(map[string]any)
 	widget, _ := group["widget"].(map[string]any)
-	if widget["name"] != "Widget" || widget["description"] != "A small gadget" {
+	features, _ := widget["features"].([]any)
+	if widget["name"] != "Widget" || widget["description"] != "A small gadget" || len(features) != 2 || features[0] != "Reports" || features[1] != "Exports" {
 		t.Fatalf("%s", rec.Body.String())
 	}
 }

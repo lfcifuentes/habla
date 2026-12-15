@@ -115,7 +115,7 @@ func setup(ctx context.Context, db *gorm.DB, r *gin.Engine) {
 
 ## Public catalog
 
-A separate read-only handler for the page or the client. It does not register the admin routes. The locale is read from the first source that has one: the path (`/es`), the query (`locale` or `lang`), the `X-Locale` header, then the first tag of `Accept-Language`. The path wins when several are present. `prefix=auth.` keeps keys that start with `auth.` `?nested=1` rebuilds dotted keys into the nested object a locale file uses, so `products.widget.description` is again `products` → `widget` → `description`. Pass `httpapi.CatalogNested()` to do that for every request. A message that is only `other` is a string; one with plurals is an object of the forms that exist. The description and hash columns are left out. A key whose last segment is `description` is an ordinary message and comes back as text.
+A separate read-only handler for the page or the client. It does not register the admin routes. The locale is read from the first source that has one: the path (`/es`), the query (`locale` or `lang`), the `X-Locale` header, then the first tag of `Accept-Language`. The path wins when several are present. `prefix=auth.` keeps keys that start with `auth.` `?nested=1` rebuilds dotted keys into the nested object a locale file uses, so `products.widget.description` is again `products` → `widget` → `description`. Keys `features.0` and `features.1` come back as the array `features`. Pass `httpapi.CatalogNested()` to do that for every request. A message that is only `other` is a string; one with plurals is an object of the forms that exist. The description and hash columns are left out. A key whose last segment is `description` is an ordinary message and comes back as text.
 
 ```go
 h := httpapi.NewCatalogHandler(svc, tenantFromYourAuth)
@@ -136,7 +136,7 @@ httpapi.NewCatalogHandler(svc, tenantFromYourAuth, httpapi.CatalogPrefix("auth."
 
 Locale files and the database are the same catalog. Seed the database from files, and write the files back out after edits.
 
-Files to database. `Overwrite: false` keeps keys you already changed in the database. A JSON group that mixes `description` with ordinary keys (`name`, `title`, …) is flattened first, so `description` becomes part of the key. An object that only has message fields (`other`, `one`, `description`, …) stays a single message.
+Files to database. `Overwrite: false` keeps keys you already changed in the database. A JSON group that mixes `description` with ordinary keys (`name`, `title`, …) is flattened first, so `description` becomes part of the key. An object that only has message fields (`other`, `one`, `description`, …) stays a single message. A list of strings becomes indexed keys (`features.0`, `features.1`). `?nested=1` turns that index sequence back into an array.
 
 ```go
 res, err := habla.ImportDir(ctx, store, "locales", "", habla.ImportOptions{Overwrite: false})
