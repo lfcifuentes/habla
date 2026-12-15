@@ -110,6 +110,45 @@ func setup(ctx context.Context, db *gorm.DB, r *gin.Engine) {
 
 **Authentication is yours.** Mount the routes behind your middleware and derive the tenant from the authenticated identity. The tenant is *never* read from the request body or query string.
 
+## Public catalog
+
+A separate read-only handler for the page or the client. It does not register the admin routes. The locale is read from the first source that has one: the path (`/es`), the query (`locale` or `lang`), the `X-Locale` header, then the first tag of `Accept-Language`. The path wins when several are present. `prefix=auth.` keeps keys that start with `auth.` A message that is only `other` is a string; one with plurals is an object of the forms that exist. Description and hash are left out.
+
+```go
+h := httpapi.NewCatalogHandler(svc, tenantFromYourAuth)
+mux.Handle("/i18n/", http.StripPrefix("/i18n", h))
+mux.Handle("/i18n", http.StripPrefix("/i18n", h)) // ?locale= / ?lang= / Accept-Language
+// Gin: ginapi.RegisterCatalog(r.Group("/i18n"), svc, tenantFromGin)
+```
+
+Responses send `ETag` (when the store implements `Versioner`), `Cache-Control: private, max-age=60`, and `CDN-Cache-Control: no-store`. `If-None-Match` answers `304`. A shared cache must not store this response: the tenant is not part of the URL, so the first caller's catalog would be reused for the next one.
+
+The handler reads at most 2000 messages. Above that it returns 400; narrow the catalog with `?prefix=` or raise the cap. `?tenant=` is ignored. To stop the client from choosing the prefix, fix it on the server:
+
+```go
+httpapi.NewCatalogHandler(svc, tenantFromYourAuth, httpapi.CatalogPrefix("auth."))
+```
+
+## Files and database
+
+Locale files and the database are the same catalog. Seed the database from files, and write the files back out after edits.
+
+Files to database. `Overwrite: false` keeps keys you already changed in the database:
+
+```go
+res, err := habla.ImportDir(ctx, store, "locales", "", habla.ImportOptions{Overwrite: false})
+```
+
+One file is `habla.ImportBytes`. The HTTP API does not import; the hexagonal example seeds `locales/` only when the table is empty.
+
+Database to files. `Prune` deletes a locale file that no longer exists in the store. An unchanged file is not rewritten.
+
+```go
+files, err := habla.ExportAll(ctx, &habla.Exporter{Store: store, Dir: "locales", Prune: true})
+```
+
+Global messages go to `locales/es-CO.json`. A tenant goes to `locales/<tenant>/es-CO.json`. `POST /export` runs the same export. JSON is built in; pass `codec/yaml` or `codec/toml` in `ImportOptions.Codecs` and `Exporter.Codec` for the other formats.
+
 ## File format
 
 Exported files are plain go-i18n message files. A message with only `other` is written as a string; messages with plurals, a description or a hash are written as objects:

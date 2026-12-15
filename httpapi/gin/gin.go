@@ -144,6 +144,50 @@ func (h *handler) export(c *gin.Context, tenant string) error {
 	return nil
 }
 
+// RegisterCatalog mounts the read-only catalog on rg.
+//
+//	GET /:locale?prefix=
+//	GET /?locale=es   or  ?lang=es
+//	GET /             with X-Locale or Accept-Language
+//
+// The path wins when several are present. It does not register the admin
+// routes. Tenant comes from tenant, never from the query string.
+func RegisterCatalog(rg gin.IRouter, svc *httpapi.Service, tenant TenantFunc, opt ...httpapi.CatalogOption) {
+	handle := func(c *gin.Context) {
+		who := ""
+		var err error
+		if tenant != nil {
+			who, err = tenant(c)
+		}
+		if err != nil {
+			c.AbortWithStatusJSON(httpapi.Status(err), gin.H{"error": httpapi.PublicMessage(err)})
+			return
+		}
+		cat, err := httpapi.RequestCatalog(svc, c.Request, who, c.Param("locale"), opt...)
+		if err != nil {
+			c.AbortWithStatusJSON(httpapi.Status(err), gin.H{"error": httpapi.PublicMessage(err)})
+			return
+		}
+		c.Header("Cache-Control", "private, max-age=60")
+		c.Header("CDN-Cache-Control", "no-store")
+		c.Header("Vary", "Accept-Language, X-Locale")
+		if cat.Version != "" {
+			etag := strconv.Quote(cat.Version)
+			c.Header("ETag", etag)
+			if strings.Contains(c.GetHeader("If-None-Match"), etag) {
+				c.Status(http.StatusNotModified)
+				return
+			}
+		}
+		if cat.Messages == nil {
+			cat.Messages = map[string]any{}
+		}
+		c.JSON(http.StatusOK, cat)
+	}
+	rg.GET("/:locale", handle)
+	rg.GET("/", handle)
+}
+
 func (h *handler) reload(c *gin.Context, tenant string) error {
 	if err := h.svc.Reload(c.Request.Context(), tenant); err != nil {
 		return err
