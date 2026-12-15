@@ -1,0 +1,6 @@
+*.db
+locales-out/
+/dist/
+.idea/
+.vscode/
+coverage.out

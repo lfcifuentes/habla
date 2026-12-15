@@ -1,0 +1,1 @@
+DROP TABLE IF EXISTS i18n_messages;

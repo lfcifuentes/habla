@@ -1,0 +1,194 @@
+package habla_test
+
+import (
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/nicksnyder/go-i18n/v2/i18n"
+	"golang.org/x/text/language"
+
+	"github.com/lfcifuentes/habla"
+	memstore "github.com/lfcifuentes/habla/store/memory"
+	"github.com/lfcifuentes/habla/store/storetest"
+)
+
+func TestJSONCodecRoundTripWithRealGoI18nParser(t *testing.T) {
+	storetest.CodecRoundTrip(t, habla.JSON)
+}
+
+func TestExportWritesFilesThatGoI18nLoads(t *testing.T) {
+	st := memstore.New()
+	seed(t, st, storetest.SampleMessages()...)
+	seed(t, st, habla.Message{Locale: "en", Key: "hello", Other: "Hello, {{.Name}}"})
+	dir := t.TempDir()
+	ex := &habla.Exporter{Store: st, Dir: dir}
+	files, err := ex.Export(ctx, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(files) != 2 {
+		t.Fatalf("files = %+v", files)
+	}
+	b := i18n.NewBundle(language.Spanish)
+	for _, f := range files {
+		if _, err := b.LoadMessageFile(f.Path); err != nil {
+			t.Fatalf("go-i18n cannot load %s: %v", f.Path, err)
+		}
+	}
+	loc := i18n.NewLocalizer(b, "es-CO")
+	got, err := loc.Localize(&i18n.LocalizeConfig{MessageID: "cart.items", PluralCount: 1, TemplateData: map[string]any{"Count": 1}})
+	if err != nil || got != "1 ítem" {
+		t.Errorf("plural from file = %q, %v", got, err)
+	}
+	got, _ = i18n.NewLocalizer(b, "en").Localize(&i18n.LocalizeConfig{MessageID: "hello", TemplateData: map[string]string{"Name": "Luis"}})
+	if got != "Hello, Luis" {
+		t.Errorf("en = %q", got)
+	}
+	raw, _ := os.ReadFile(filepath.Join(dir, "es-CO.json"))
+	if strings.Contains(string(raw), "\\u003c") {
+		t.Errorf("HTML must not be escaped in the file:\n%s", raw)
+	}
+}
+
+func TestExportImportRoundTripThroughFiles(t *testing.T) {
+	src := memstore.New()
+	seed(t, src, storetest.SampleMessages()...)
+	dir := t.TempDir()
+	if _, err := (&habla.Exporter{Store: src, Dir: dir}).Export(ctx, ""); err != nil {
+		t.Fatal(err)
+	}
+	dst := memstore.New()
+	res, err := habla.ImportDir(ctx, dst, dir, "", habla.ImportOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Files != 1 || res.Created != len(storetest.SampleMessages()) {
+		t.Errorf("result = %+v", res)
+	}
+	a, _ := src.List(ctx, habla.Filter{})
+	b, _ := dst.List(ctx, habla.Filter{})
+	for i := range a {
+		a[i].UpdatedAt = time.Time{}
+	}
+	for i := range b {
+		b[i].UpdatedAt = time.Time{}
+	}
+	if !reflect.DeepEqual(a, b) {
+		t.Errorf("mismatch\n%+v\n%+v", a, b)
+	}
+}
+
+func TestExportDoesNotRewriteUnchangedFiles(t *testing.T) {
+	st := memstore.New()
+	seed(t, st, habla.Message{Locale: "es", Key: "a", Other: "A"})
+	dir := t.TempDir()
+	ex := &habla.Exporter{Store: st, Dir: dir}
+	f1, _ := ex.Export(ctx, "")
+	if !f1[0].Changed {
+		t.Error("first export must write")
+	}
+	f2, _ := ex.Export(ctx, "")
+	if f2[0].Changed {
+		t.Error("second export must be a no-op")
+	}
+	seed(t, st, habla.Message{Locale: "es", Key: "a", Other: "B"})
+	f3, _ := ex.Export(ctx, "")
+	if !f3[0].Changed {
+		t.Error("changed data must be rewritten")
+	}
+	entries, _ := os.ReadDir(dir)
+	if len(entries) != 1 {
+		t.Errorf("no temp files should be left behind: %v", entries)
+	}
+}
+
+func TestExportTenantDirAndPrune(t *testing.T) {
+	st := memstore.New()
+	seed(t, st,
+		habla.Message{Locale: "es", Key: "a", Other: "A"},
+		habla.Message{Tenant: "acme", Locale: "es", Key: "a", Other: "A acme"},
+		habla.Message{Tenant: "acme", Locale: "en", Key: "a", Other: "A acme en"},
+	)
+	dir := t.TempDir()
+	ex := &habla.Exporter{Store: st, Dir: dir, Prune: true}
+	if _, err := ex.ExportAll(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{"es.json", "acme/es.json", "acme/en.json"} {
+		if _, err := os.Stat(filepath.Join(dir, p)); err != nil {
+			t.Errorf("missing %s: %v", p, err)
+		}
+	}
+	_ = os.WriteFile(filepath.Join(dir, "acme", "notes.json"), []byte("{}"), 0o644) // not a locale: leave it alone
+	if err := st.Delete(ctx, habla.Ref{Tenant: "acme", Locale: "en", Key: "a"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ex.Export(ctx, "acme"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "acme", "en.json")); !os.IsNotExist(err) {
+		t.Error("stale locale file should be pruned")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "acme", "notes.json")); err != nil {
+		t.Error("non-locale files must not be pruned")
+	}
+}
+
+func TestImportFlattensNestedKeysAndHonorsOverwrite(t *testing.T) {
+	st := memstore.New()
+	seed(t, st, habla.Message{Locale: "es", Key: "auth.login", Other: "Editado en la base"})
+	nested := []byte(`{"auth": {"login": "Iniciar sesión", "logout": "Salir"}}`)
+
+	res, err := habla.ImportBytes(ctx, st, "", "es.json", nested, habla.ImportOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Created != 1 || res.Skipped != 1 {
+		t.Errorf("no-overwrite result = %+v", res)
+	}
+	if m, _ := st.Get(ctx, habla.Ref{Locale: "es", Key: "auth.login"}); m.Other != "Editado en la base" {
+		t.Errorf("must keep the DB edit, got %q", m.Other)
+	}
+	res, _ = habla.ImportBytes(ctx, st, "", "es.json", nested, habla.ImportOptions{Overwrite: true})
+	if res.Updated != 2 || res.Created != 0 { // logout was already created on the first import
+		t.Errorf("overwrite result = %+v", res)
+	}
+	if m, _ := st.Get(ctx, habla.Ref{Locale: "es", Key: "auth.login"}); m.Other != "Iniciar sesión" {
+		t.Errorf("overwrite failed, got %q", m.Other)
+	}
+}
+
+func TestImportRejectsBadInput(t *testing.T) {
+	st := memstore.New()
+	if _, err := habla.ImportBytes(ctx, st, "../x", "es.json", []byte("{}"), habla.ImportOptions{}); err == nil {
+		t.Error("bad tenant must fail")
+	}
+	if _, err := habla.ImportBytes(ctx, st, "", "es.json", []byte("{not json"), habla.ImportOptions{}); err == nil {
+		t.Error("bad json must fail")
+	}
+	if _, err := habla.ImportBytes(ctx, st, "", "zz-invalid-xx.json", []byte(`{"a":"b"}`), habla.ImportOptions{}); err == nil {
+		t.Error("unparseable locale must fail")
+	}
+}
+
+func TestValidation(t *testing.T) {
+	for _, bad := range []string{"", "a/b", "..", "a b", strings.Repeat("x", 65), ".hidden"} {
+		if bad != "" && habla.ValidateTenant(bad) == nil {
+			t.Errorf("tenant %q should be invalid", bad)
+		}
+	}
+	if err := habla.ValidateKey(" lead"); err == nil {
+		t.Error("key with leading space is invalid")
+	}
+	if l, err := habla.CanonicalLocale("es_co"); err != nil || l != "es-CO" {
+		t.Errorf("CanonicalLocale = %q, %v", l, err)
+	}
+	m := habla.Message{Locale: "es", Key: "k", Other: "{{.Name"}
+	if err := m.CheckTemplates(nil); err == nil {
+		t.Error("broken template must be reported")
+	}
+}

@@ -1,0 +1,7 @@
+{
+  "welcome.title": "Hello, {{.Name}}!",
+  "inbox.unread": {
+    "one": "You have {{.Count}} unread message.",
+    "other": "You have {{.Count}} unread messages."
+  }
+}
